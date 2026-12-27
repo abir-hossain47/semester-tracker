@@ -209,7 +209,7 @@ function summary(){
   const l=courses();if(!l.length)return empty('No courses yet. Add your first course in <a style="color:var(--accent)" href="#routine">Routine</a>.');
   return l.map(c=>{const s=stats(c);return `<div class="row"><div class="grow"><strong>${esc(c.name)}</strong> <span class="mute">${esc(c.code)}</span>
   <div class="mute">Attended ${s.p} of ${s.held} marked. ${s.total} classes in semester${s.extra?`, including ${s.extra} extra`:""}${s.cancel?`. ${s.cancel} canceled`:""}${s.un.length?`. ${s.un.length} not marked`:""}.</div>
-  <div class="bar"><i style="width:${s.pct||0}%"></i></div></div><div class="pct">${s.pct===null?'<span class="mute">No data</span>':s.pct+"%"}</div></div>`}).join("");
+  ${advice(s)}<div class="bar"><i style="width:${s.pct||0}%"></i></div></div><div class="pct">${s.pct===null?'<span class="mute">No data</span>':s.pct+"%"}</div></div>`}).join("");
 }
 const taskRows=l=>l.map(t=>`<div class="row"><input type="checkbox" id="t${t.id}" data-ch="done" data-id="${t.id}"${t.done?" checked":""} aria-label="Completed">
   <label class="grow" for="t${t.id}" style="font-size:.95rem"><span class="${t.done?"done":""}" style="color:${t.done?"":"var(--fg)"}">${esc(t.title)}</span>
@@ -225,6 +225,7 @@ dashboard(){
   <div class="stats"><div class="stat">Overall attendance<b>${h?Math.round(p/h*1000)/10+"%":"No data"}</b></div>
   <div class="stat">Semester week<b>${weekLabel()}</b></div>
   <div class="stat">Classes not marked<b>${un}</b></div><div class="stat">Pending tasks<b>${open.length}</b></div></div>
+  ${exams().some(x=>x.date>=today)?`<section><h2>Upcoming exams</h2>${exams().filter(x=>x.date>=today).slice(0,4).map(x=>examRow(x)).join("")}</section>`:""}
   <section><h2>Today's classes</h2>${now.length?now.map(classRow).join(""):empty("No classes today.")}</section>
   <section><h2>Attendance by course</h2>${summary()}</section>
   <section><h2>Next deadlines</h2>${open.length?taskRows(open.slice(0,4)):empty("No pending tasks.")}</section>`;
@@ -241,7 +242,7 @@ attendance(){
   <label>Ends<input type="time" id="xe" data-in="x.end" value="${extraD.end||""}" required></label>
   <button class="primary">Add extra class</button></form></section>`:""}
   ${dates.length?`<section><h2>Dates waiting to be marked</h2><div class="btns">${dates.map(d=>`<button data-act="go" data-d="${d}">${dt(d).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}</button>`).join("")}</div></section>`:""}
-  <section><h2>Attendance by course</h2>${summary()}</section>`;
+  <section><h2>Attendance by course</h2><label style="max-width:220px;margin-bottom:8px">Minimum attendance (%)<input type="number" id="tg" data-ch="target" min="1" max="100" value="${target()}"></label>${summary()}</section>`;
 },
 routine(){
   const s=state.settings,cs=courses();setD=setD||{start:s.start,weeks:s.weeks,days:[...s.days]};
@@ -276,12 +277,13 @@ routine(){
 },
 tests(){
   const cs=courses();if(!cs.length)return `<section>${empty("Add a course in Routine to record class test marks.")}</section>`;
-  return cs.map(c=>{const t=c.tests||[];let count=c.ctn||1;
+  const b=+state.settings.best||0;
+  return `<section><label style="max-width:260px">Which tests count in the total<select id="bt" data-ch="best">${opt(0,"All tests",b)}${opt(3,"Best 3",b)}${opt(2,"Best 2",b)}</select></label></section>`+cs.map(c=>{const t=c.tests||[];let count=c.ctn||1;
     t.slice(0,4).forEach((x,i)=>{if(x&&x.got!==""&&x.got!=null&&i>=count)count=i+1});
     const done=t.slice(0,4).filter(x=>x&&x.got!==""&&x.got!=null&&+x.of>0);
-    const g=done.reduce((n,x)=>n+ +x.got,0),o=done.reduce((n,x)=>n+ +x.of,0);
+    const used=counted(done),g=used.reduce((n,x)=>n+ +x.got,0),o=used.reduce((n,x)=>n+ +x.of,0);
     return `<section><h2>${esc(c.name)} <span class="mute">${esc(c.code)}</span></h2>
-    <div>${done.length?`Total ${+g.toFixed(2)} out of ${+o.toFixed(2)} (${Math.round(g/o*1000)/10}%) from ${done.length} test${done.length>1?"s":""}`:'<span class="mute">No marks recorded</span>'}</div>
+    <div>${done.length?`Total ${+g.toFixed(2)} out of ${+o.toFixed(2)} (${Math.round(g/o*1000)/10}%) from ${used.length} test${used.length>1?"s":""}`:'<span class="mute">No marks recorded</span>'}</div>
     <div class="marks">${[0,1,2,3].slice(0,count).map(i=>`<fieldset><legend>Class Test ${i+1}</legend>
     <label>Marks<input type="number" step="0.25" min="0" id="g${c.id}${i}" data-ch="test" data-c="${c.id}" data-i="${i}" data-f="got" value="${esc(t[i]?.got)}"></label>
     <label>Out of<input type="number" step="1" min="1" id="o${c.id}${i}" data-ch="test" data-c="${c.id}" data-i="${i}" data-f="of" value="${esc(t[i]?.of??20)}"></label></fieldset>`).join("")}</div>
@@ -289,7 +291,12 @@ tests(){
 },
 todo(){
   const o=tasks(false),d=tasks(true);
-  return `<section><h2>Add a task</h2><form class="form" data-form="task">
+  return `<section><h2>Exam dates</h2><form class="form" data-form="exam">
+  <label class="grow">Exam<input id="en" data-in="e.title" value="${esc(examD.title)}" required maxlength="80" placeholder="Course name, Midterm"></label>
+  <label>Date<input type="date" id="ed" data-in="e.date" value="${examD.date}" required></label>
+  <label>Time (optional)<input type="time" id="et" data-in="e.time" value="${examD.time}"></label><button class="primary">Add exam</button></form>
+  ${exams().map(x=>examRow(x,true)).join("")}</section>
+  <section><h2>Add a task</h2><form class="form" data-form="task">
   <label class="grow">Task<input id="tt" data-in="t.title" value="${esc(taskD.title)}" required maxlength="200"></label>
   <label>Deadline<input type="date" id="td" data-in="t.date" value="${taskD.date}" required></label><button class="primary">Add task</button></form>
   <p class="mute" id="dname">${taskD.date?nice(taskD.date):""}</p></section>
@@ -301,7 +308,7 @@ function buildReport(){
   let p=0,h=0;
   const rows=courses().map(c=>{const s=stats(c);p+=s.p;h+=s.held;
     const t=(c.tests||[]).slice(0,4),done=t.filter(x=>x&&x.got!==""&&x.got!=null&&+x.of>0);
-    const g=done.reduce((n,x)=>n+ +x.got,0),o=done.reduce((n,x)=>n+ +x.of,0);
+    const used=counted(done),g=used.reduce((n,x)=>n+ +x.got,0),o=used.reduce((n,x)=>n+ +x.of,0);
     return{name:c.name,code:c.code||"",credit:c.credit,attended:s.p,absent:s.a,held:s.held,canceled:s.cancel,extra:s.extra,unmarked:s.un.length,pct:s.pct,
       tests:[0,1,2,3].map(i=>t[i]&&t[i].got!==""&&t[i].got!=null?t[i].got+"/"+t[i].of:"-"),total:done.length?+g.toFixed(2)+"/"+ +o.toFixed(2):"-"}});
   return{start:state.settings.start,end:end(),weeks:state.settings.weeks,made:today,overall:h?Math.round(p/h*1000)/10:null,rows,
@@ -363,16 +370,56 @@ async function startNew(){
   try{await store("history",id,rec)}
   catch(e){delete state.history[id];busy=false;return say("The report could not be saved, so nothing was removed. Please try again.")}
   for(const c of Object.keys(state.courses)){delete state.courses[c];write("courses",c,true)}
-  state.settings={...state.settings,start:newS.start,saved:true};write("settings","s");
+  state.settings={...state.settings,start:newS.start,saved:true,exams:[]};write("settings","s");
   newS={name:"",start:"",ok:false};draft=null;setD=null;busy=false;say("New semester started.");render();
 }
+/* attendance target, best tests, exams, backup */
+const target=()=>Math.min(100,Math.max(1,+state.settings.target||75));
+function advice(s){
+  const T=target(),left=s.total-s.held;
+  if(!s.held)return'<div class="mute">Mark a class to see how many you can miss.</div>';
+  if(s.p*100>=T*s.held){const m=Math.min(left,Math.floor((s.p*100-T*s.held)/T));
+    return`<div class="good">${m>0?`You can miss the next ${m} class${m>1?"es":""} and stay at ${T}% or above.`:`Do not miss the next class if you want to stay at ${T}% or above.`}</div>`}
+  const k=T<100?Math.ceil((T*s.held-100*s.p)/(100-T)):Infinity;
+  return`<div class="bad">${k<=left?`Attend the next ${k} class${k>1?"es":""} to get back to ${T}%.`:`${T}% can no longer be reached with the classes left.`}</div>`;
+}
+const counted=done=>{const b=+state.settings.best||0;return b?[...done].sort((x,y)=>y.got/y.of-x.got/x.of).slice(0,b):done};
+const exams=()=>[...(state.settings.exams||[])].sort((a,b)=>a.date.localeCompare(b.date));
+const daysLeft=d=>{const n=Math.round((dt(d)-dt(today))/864e5);return n===0?"Today":n===1?"Tomorrow":n+" days left"};
+const examRow=(x,edit)=>`<div class="row"><div class="grow"><strong>${esc(x.title)}</strong><div class="mute">${nice(x.date)}${x.time?", "+time(x.time):""}</div></div>
+  <span class="${x.date<today?"mute":""}">${x.date<today?"Finished":daysLeft(x.date)}</span>${edit?arm("e"+x.id,"Remove","delExam",`data-id="${x.id}"`):""}</div>`;
+let examD={title:"",date:"",time:""},restore=null;
+function backup(){
+  const data={app:"semester-journey",made:today,settings:state.settings,courses:state.courses,tasks:state.tasks,history:state.history};
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
+  a.download="semester-backup-"+today+".json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+async function readBackup(file){
+  restore=null;
+  try{const b=JSON.parse(await file.text());
+    const ok=o=>o&&typeof o==="object"&&Object.entries(o).every(([k,v])=>/^[a-zA-Z0-9]+$/.test(k)&&v&&typeof v==="object");
+    if(b.app!=="semester-journey"||!b.settings||!Array.isArray(b.settings.days)||!ok(b.courses)||!ok(b.tasks)||!ok(b.history))throw 0;
+    restore=b;say("")}
+  catch(e){say("This is not a backup file from this website.")}
+  render();
+}
+function doRestore(){
+  if(!restore)return;
+  state.settings=restore.settings;write("settings","s");
+  for(const kind of ["courses","tasks","history"])for(const [id,v] of Object.entries(restore[kind])){state[kind][id]=v;write(kind,id)}
+  restore=null;setD=null;draft=null;say("Backup restored.");
+}
+const baseReport=V.report;
+V.report=()=>baseReport()+`<section><h2>Backup</h2><p class="mute">Save all your records to a file. Restoring brings back what is in the file and keeps anything added later.</p>
+  <div class="btns"><button class="primary" data-act="backup">Download backup</button><label>Restore from a backup file<input type="file" id="rf" data-ch="restore" accept=".json"></label></div>
+  ${restore?`<div class="btns" style="margin-top:12px"><span>Backup from ${esc(restore.made)} is ready.</span>${arm("restore","Restore it","restore","")}</div>`:""}</section>`;
 function newDraft(){const d=state.settings.days;return{id:null,name:"",code:"",credit:3,slots:[0,1,2,3].map(i=>({id:uid()+i,day:d[i%d.length],start:"",end:"",room:""}))}}
 const view=()=>VIEWS[location.hash.slice(1)]?location.hash.slice(1):"dashboard";
 function render(){
   today=iso(new Date());$("#today").textContent=nice(today);
   $("#nav").innerHTML=Object.entries(VIEWS).map(([k,n])=>`<a href="#${k}"${k===view()?' aria-current="page"':""}>${n}</a>`).join("");
   if(!ready)return;
-  const a=document.activeElement,id=a?.id,val=a?.value,typing=a&&a.matches("input:not([type=checkbox])");
+  const a=document.activeElement,id=a?.id,val=a?.value,typing=a&&a.matches("input:not([type=checkbox]):not([type=file])");
   $("#main").innerHTML=V[view()]();
   const n=id&&document.getElementById(id);if(n){n.focus({preventScroll:true});if(typing)n.value=val}
 }
@@ -400,6 +447,9 @@ document.addEventListener("click",e=>{
     draft={id:d.c,name:c.name,code:c.code,credit:c.credit,slots:n.slots.map((x,i)=>c.slots[i]?{...c.slots[i]}:x)};scrollTo(0,0)}
   if(d.act==="stop")draft=null;
   if(d.act==="delVac"){state.settings.vacations=vacs().filter(v=>v.id!==d.id);write("settings","s")}
+  if(d.act==="delExam"){state.settings.exams=exams().filter(x=>x.id!==d.id);write("settings","s")}
+  if(d.act==="backup")backup();
+  if(d.act==="restore")doRestore();
   if(d.act==="pdf")downloadPDF(buildReport(),today>end()?"Semester end report":"Semester progress report");
   if(d.act==="oldpdf"){const h=state.history[d.id];downloadPDF(h.report,h.title+" report")}
   if(d.act==="ct4"){state.courses[d.c].ctn=+d.n;write("courses",d.c)}
@@ -408,11 +458,14 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{
   const p=e.target.dataset.in;if(!p)return;const [w,a,b]=p.split("."),v=e.target.value;
   if(w==="x")extraD[a]=v;if(w==="t"){taskD[a]=v;if(a==="date")$("#dname").textContent=v?nice(v):""}
-  if(w==="g")setD[a]=v;if(w==="n")newS[a]=v;if(w==="v")vacD[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
+  if(w==="g")setD[a]=v;if(w==="n")newS[a]=v;if(w==="v")vacD[a]=v;if(w==="e")examD[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
 });
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset;if(!d.ch)return;
   if(d.ch==="nok")newS.ok=t.checked;
+  if(d.ch==="target"){state.settings.target=Math.min(100,Math.max(1,Math.round(+t.value)||75));write("settings","s")}
+  if(d.ch==="best"){state.settings.best=+t.value;write("settings","s")}
+  if(d.ch==="restore"){if(t.files[0])readBackup(t.files[0]);return}
   if(d.ch==="day"&&t.value)day=t.value;
   if(d.ch==="credit")draft.credit=+t.value;
   if(d.ch==="cday")setD.days=t.checked?[...setD.days,+d.n].sort():setD.days.filter(x=>x!==+d.n);
@@ -427,7 +480,7 @@ document.addEventListener("change",e=>{
 document.addEventListener("submit",e=>{
   e.preventDefault();const f=e.target.dataset.form;say("");
   if(f==="settings"){if(setD.days.length!==5)return say("Choose exactly 5 class days.");
-    state.settings={start:setD.start,weeks:Math.min(30,Math.max(1,Math.round(+setD.weeks))),days:[...setD.days],saved:true,vacations:vacs()};write("settings","s");draft=null;say("Settings saved.")}
+    state.settings={...state.settings,start:setD.start,weeks:Math.min(30,Math.max(1,Math.round(+setD.weeks))),days:[...setD.days],saved:true,vacations:vacs()};write("settings","s");draft=null;say("Settings saved.")}
   if(f==="course"){const name=draft.name.trim();if(!name)return say("Enter a course name.");
     const slots=draft.slots.slice(0,draft.credit).map(x=>({...x,day:state.settings.days.includes(x.day)?x.day:state.settings.days[0]}));
     if(slots.some(x=>x.end<=x.start))return say("Each class must end after it starts.");
@@ -443,6 +496,8 @@ document.addEventListener("submit",e=>{
     if((dt(vacD.to)-dt(vacD.from))/864e5>200)return say("A vacation can be at most 200 days.");
     state.settings.vacations=[...vacs(),{id:uid(),name:vacD.name.trim()||"Vacation",from:vacD.from,to:vacD.to}].sort((a,b)=>a.from.localeCompare(b.from));
     write("settings","s");vacD={name:"",from:"",to:""};say("Vacation added.")}
+  if(f==="exam"){const title=examD.title.trim();if(!title)return say("Enter the exam name.");
+    state.settings.exams=[...exams(),{id:uid(),title,date:examD.date,time:examD.time}];write("settings","s");examD={title:"",date:"",time:""}}
   if(f==="task"){const title=taskD.title.trim();if(!title)return say("Enter a task.");
     const id=uid();state.tasks[id]={title,date:taskD.date,done:false};write("tasks",id);taskD={title:"",date:""}}
   render();
