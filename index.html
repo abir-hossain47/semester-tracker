@@ -57,7 +57,15 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--acce
 .marks label{flex:1}.marks input{width:100%}
 #msg:not(:empty){position:fixed;left:16px;right:16px;bottom:16px;z-index:20;margin:0;padding:12px 16px;border-radius:8px;background:var(--accent);color:var(--ink);text-align:center}
 footer{border-top:1px solid var(--line);padding-block:20px 28px;color:var(--mute);font-size:.88rem;text-align:center}
+:root[data-t="purple"]{--bg:#1b1033;--panel:#271845;--raise:#342159;--line:#4b3577;--mute:#bcacd8;--accent:#dcc08a;--ink:#1b1033}
+:root[data-t="green"]{--bg:#0a241c;--panel:#103328;--raise:#174335;--line:#27604c;--mute:#a3c2b4;--accent:#dcc489;--ink:#0a241c}
+:root[data-t="wine"]{--bg:#2a0c16;--panel:#3b1220;--raise:#4e192b;--line:#733047;--mute:#d3aab5;--accent:#e0c08a;--ink:#2a0c16}
+:root[data-t="sky"]{color-scheme:light;--bg:#d9edfb;--panel:#f4faff;--raise:#e3f1fc;--line:#a9cde8;--fg:#10283f;--mute:#47637d;--accent:#0f5f96;--ink:#ffffff;--good:#1f6e50;--bad:#a93434}
+#theme{min-height:40px}
 </style>
+<script>
+try{document.documentElement.dataset.t=localStorage.getItem("semester-theme")||"navy"}catch(e){}
+</script>
 <script>
 /* PASTE YOUR FIREBASE CONFIG HERE: replace these 8 lines with the block Firebase gives you */
 const firebaseConfig = {
@@ -73,7 +81,7 @@ const firebaseConfig = {
 <body>
 <div class="wrap">
 <header><h1>My Semester Journey Tracker</h1><p class="sub" id="today"></p>
-<nav id="nav"></nav><div style="text-align:right;margin-top:10px"><button id="out" hidden>Sign out</button></div></header>
+<nav id="nav"></nav><div style="text-align:right;margin-top:10px"><label style="display:inline-flex;gap:8px;align-items:center;margin-right:8px">Theme<select id="theme"><option value="navy">Navy Blue</option><option value="purple">Deep Purple</option><option value="sky">Sky Blue</option><option value="green">Deep Green</option><option value="wine">Wine Red</option></select></label><button id="out" hidden>Sign out</button></div></header>
 <p id="msg" role="status"></p>
 <main id="main"><p class="mute">Loading your records.</p></main>
 <footer>Developed and built by Md Abir Hossain Saikat</footer>
@@ -336,6 +344,8 @@ document.addEventListener("submit",e=>{
   render();
 });
 addEventListener("hashchange",()=>{armed="";setD=null;say("");render()});
+const th=$("#theme");th.value=document.documentElement.dataset.t||"navy";
+th.onchange=()=>{document.documentElement.dataset.t=th.value;try{localStorage.setItem("semester-theme",th.value)}catch(e){}};
 render();start();
 })();
 </script>
