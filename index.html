@@ -156,14 +156,31 @@ function connect(db,id){
 
 /* calculations */
 const courses=()=>Object.entries(state.courses).map(([id,c])=>({id,...c})).sort((a,b)=>a.name.localeCompare(b.name));
-const end=()=>add(state.settings.start,state.settings.weeks*7-1);
+const vacs=()=>state.settings.vacations||[];
+const onVac=d=>vacs().find(v=>d>=v.from&&d<=v.to);
+/* the semester ends when every class day has occurred once per week, not counting vacations */
+function end(){
+  const s=state.settings,n={};let d=s.start;
+  for(let i=0;i<1100;i++,d=add(d,1)){const w=dt(d).getDay();
+    if(s.days.includes(w)&&!onVac(d))n[w]=(n[w]||0)+1;
+    if(s.days.every(x=>n[x]>=s.weeks))break}
+  return d;
+}
+function weekLabel(){
+  const s=state.settings;
+  if(today<s.start)return"Not started";
+  if(today>end())return"Completed";
+  if(onVac(today))return"Vacation";
+  let n=0;for(let d=s.start;d<=today;d=add(d,1))if(s.days.includes(dt(d).getDay())&&!onVac(d))n++;
+  return Math.min(s.weeks,Math.max(1,Math.ceil(n/s.days.length)))+" of "+s.weeks;
+}
 function classes(c){
-  const out={},s=state.settings;
-  for(let d=s.start,l=end();d<=l;d=add(d,1)){const w=dt(d).getDay();
-    for(const x of c.slots)if(x.day===w)out[d+"_"+x.id]={key:d+"_"+x.id,date:d,start:x.start,end:x.end,room:x.room}}
+  const out={},s=state.settings,last=end(),held={};
+  for(let d=s.start;d<=last;d=add(d,1)){if(onVac(d))continue;const w=dt(d).getDay();
+    for(const x of c.slots)if(x.day===w&&(held[x.id]=(held[x.id]||0)+1)<=s.weeks)out[d+"_"+x.id]={key:d+"_"+x.id,date:d,start:x.start,end:x.end,room:x.room}}
   for(const x of c.extras||[])out[x.date+"_"+x.id]={key:x.date+"_"+x.id,date:x.date,start:x.start,end:x.end,extra:x.id};
   for(const [k,r] of Object.entries(c.records||{})){const d=k.split("_")[0];
-    if(!out[k]&&d>=s.start&&d<=end())out[k]={key:k,date:d,start:r.start,end:r.end,room:r.room};
+    if(!out[k]&&d>=s.start&&d<=last&&!onVac(d))out[k]={key:k,date:d,start:r.start,end:r.end,room:r.room};
     if(out[k])out[k].st=r.st}
   return Object.values(out).map(x=>({...x,c})).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
 }
@@ -203,11 +220,10 @@ const tasks=done=>Object.entries(state.tasks).map(([id,t])=>({id,...t})).filter(
 const V={
 dashboard(){
   const all=courses().map(stats),p=all.reduce((n,s)=>n+s.p,0),h=all.reduce((n,s)=>n+s.held,0),un=all.reduce((n,s)=>n+s.un.length,0);
-  const diff=Math.round((dt(today)-dt(state.settings.start))/864e5),w=Math.floor(diff/7)+1;
   const now=onDate(today),open=tasks(false);
   return `${today>end()?'<section>Your semester is complete. <a style="color:var(--accent)" href="#report">Open the semester end report</a>.</section>':""}${state.settings.saved?"":`<section>First set your semester start date and class days in <a style="color:var(--accent)" href="#routine">Routine</a>.</section>`}
   <div class="stats"><div class="stat">Overall attendance<b>${h?Math.round(p/h*1000)/10+"%":"No data"}</b></div>
-  <div class="stat">Semester week<b>${diff<0?"Not started":w>state.settings.weeks?"Completed":w+" of "+state.settings.weeks}</b></div>
+  <div class="stat">Semester week<b>${weekLabel()}</b></div>
   <div class="stat">Classes not marked<b>${un}</b></div><div class="stat">Pending tasks<b>${open.length}</b></div></div>
   <section><h2>Today's classes</h2>${now.length?now.map(classRow).join(""):empty("No classes today.")}</section>
   <section><h2>Attendance by course</h2>${summary()}</section>
@@ -245,6 +261,13 @@ routine(){
   <div class="btns" style="margin-top:14px"><button class="primary">${draft.id?"Save changes":"Add course"}</button>${draft.id?'<button type="button" data-act="stop">Stop editing</button>':""}</div></form></section>
   ${cs.length?`<section><h2>My courses</h2>${cs.map(c=>`<div class="row"><div class="grow"><strong>${esc(c.name)}</strong> <span class="mute">${esc(c.code)}, ${c.credit} credit</span></div>
   <div class="btns"><button data-act="edit" data-c="${c.id}">Edit</button>${arm("c"+c.id,"Delete","delCourse",`data-c="${c.id}"`)}</div></div>`).join("")}</section>`:""}
+  <section><h2>Vacations</h2><p class="mute">Classes on these dates are not counted, and the remaining weeks continue afterwards.</p>
+  <form class="form" data-form="vac">
+  <label class="grow">Name<input id="vn" data-in="v.name" value="${esc(vacD.name)}" maxlength="40" placeholder="Winter vacation"></label>
+  <label>First day<input type="date" id="vf" data-in="v.from" value="${vacD.from}" required></label>
+  <label>Last day<input type="date" id="vt" data-in="v.to" value="${vacD.to}" required></label><button class="primary">Add vacation</button></form>
+  ${vacs().map(v=>`<div class="row"><div class="grow"><strong>${esc(v.name)}</strong><div class="mute">${nice(v.from)} to ${nice(v.to)}</div></div>${arm("v"+v.id,"Remove","delVac",`data-id="${v.id}"`)}</div>`).join("")}
+  <p class="mute">Semester ends on ${nice(end())}.</p></section>
   <section><h2>Semester settings</h2><form data-form="settings"><div class="form">
   <label>First day of classes<input type="date" id="st" data-in="g.start" value="${setD.start}" required></label>
   <label>Weeks of classes<input type="number" id="wk" data-in="g.weeks" value="${setD.weeks}" min="1" max="30" required></label></div>
@@ -273,7 +296,7 @@ todo(){
   <section><h2>Pending</h2>${o.length?taskRows(o):empty("No pending tasks.")}</section>
   ${d.length?`<section><h2>Completed</h2>${taskRows(d)}</section>`:""}`;
 }};
-let newS={name:"",start:"",ok:false},busy=false;
+let newS={name:"",start:"",ok:false},busy=false,vacD={name:"",from:"",to:""};
 function buildReport(){
   let p=0,h=0;
   const rows=courses().map(c=>{const s=stats(c);p+=s.p;h+=s.held;
@@ -376,6 +399,7 @@ document.addEventListener("click",e=>{
   if(d.act==="edit"){const c=state.courses[d.c],n=newDraft();
     draft={id:d.c,name:c.name,code:c.code,credit:c.credit,slots:n.slots.map((x,i)=>c.slots[i]?{...c.slots[i]}:x)};scrollTo(0,0)}
   if(d.act==="stop")draft=null;
+  if(d.act==="delVac"){state.settings.vacations=vacs().filter(v=>v.id!==d.id);write("settings","s")}
   if(d.act==="pdf")downloadPDF(buildReport(),today>end()?"Semester end report":"Semester progress report");
   if(d.act==="oldpdf"){const h=state.history[d.id];downloadPDF(h.report,h.title+" report")}
   if(d.act==="ct4"){state.courses[d.c].ctn=+d.n;write("courses",d.c)}
@@ -384,7 +408,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{
   const p=e.target.dataset.in;if(!p)return;const [w,a,b]=p.split("."),v=e.target.value;
   if(w==="x")extraD[a]=v;if(w==="t"){taskD[a]=v;if(a==="date")$("#dname").textContent=v?nice(v):""}
-  if(w==="g")setD[a]=v;if(w==="n")newS[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
+  if(w==="g")setD[a]=v;if(w==="n")newS[a]=v;if(w==="v")vacD[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
 });
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset;if(!d.ch)return;
@@ -403,7 +427,7 @@ document.addEventListener("change",e=>{
 document.addEventListener("submit",e=>{
   e.preventDefault();const f=e.target.dataset.form;say("");
   if(f==="settings"){if(setD.days.length!==5)return say("Choose exactly 5 class days.");
-    state.settings={start:setD.start,weeks:Math.min(30,Math.max(1,Math.round(+setD.weeks))),days:[...setD.days],saved:true};write("settings","s");draft=null;say("Settings saved.")}
+    state.settings={start:setD.start,weeks:Math.min(30,Math.max(1,Math.round(+setD.weeks))),days:[...setD.days],saved:true,vacations:vacs()};write("settings","s");draft=null;say("Settings saved.")}
   if(f==="course"){const name=draft.name.trim();if(!name)return say("Enter a course name.");
     const slots=draft.slots.slice(0,draft.credit).map(x=>({...x,day:state.settings.days.includes(x.day)?x.day:state.settings.days[0]}));
     if(slots.some(x=>x.end<=x.start))return say("Each class must end after it starts.");
@@ -414,6 +438,11 @@ document.addEventListener("submit",e=>{
     if(day<state.settings.start||day>end())return say("This date is outside the semester.");
     (state.courses[c].extras||(state.courses[c].extras=[])).push({id:"x"+uid(),date:day,start:extraD.start,end:extraD.end});write("courses",c);extraD={}}
   if(f==="newsem")return startNew();
+  if(f==="vac"){if(!state.settings.saved)return say("Save your semester settings first.");
+    if(vacD.to<vacD.from)return say("The last day cannot be before the first day.");
+    if((dt(vacD.to)-dt(vacD.from))/864e5>200)return say("A vacation can be at most 200 days.");
+    state.settings.vacations=[...vacs(),{id:uid(),name:vacD.name.trim()||"Vacation",from:vacD.from,to:vacD.to}].sort((a,b)=>a.from.localeCompare(b.from));
+    write("settings","s");vacD={name:"",from:"",to:""};say("Vacation added.")}
   if(f==="task"){const title=taskD.title.trim();if(!title)return say("Enter a task.");
     const id=uid();state.tasks[id]={title,date:taskD.date,done:false};write("tasks",id);taskD={title:"",date:""}}
   render();
