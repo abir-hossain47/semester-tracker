@@ -62,6 +62,7 @@ footer{border-top:1px solid var(--line);padding-block:20px 28px;color:var(--mute
 :root[data-t="wine"]{--bg:#2a0c16;--panel:#3b1220;--raise:#4e192b;--line:#733047;--mute:#d3aab5;--accent:#e0c08a;--ink:#2a0c16}
 :root[data-t="sky"]{color-scheme:light;--bg:#d9edfb;--panel:#f4faff;--raise:#e3f1fc;--line:#a9cde8;--fg:#10283f;--mute:#47637d;--accent:#0f5f96;--ink:#ffffff;--good:#1f6e50;--bad:#a93434}
 #theme{min-height:40px}
+table{border-collapse:collapse;width:100%;font-size:.85rem;font-variant-numeric:tabular-nums}th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--raise)}
 </style>
 <script>
 try{document.documentElement.dataset.t=localStorage.getItem("semester-theme")||"navy"}catch(e){}
@@ -89,7 +90,7 @@ const firebaseConfig = {
 <script>
 (()=>{
 const DAYS=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-const VIEWS={dashboard:"Dashboard",attendance:"Attendance",routine:"Routine",tests:"Class Tests",todo:"To-Do"};
+const VIEWS={dashboard:"Dashboard",attendance:"Attendance",routine:"Routine",tests:"Class Tests",todo:"To-Do",report:"Report"};
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -99,7 +100,7 @@ const nice=s=>dt(s).toLocaleDateString("en-GB",{weekday:"long",day:"numeric",mon
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 let today=iso(new Date());
 const defStart=add(today,-dt(today).getDay());
-const state={settings:{start:defStart,weeks:13,days:[0,1,2,3,4],saved:false},courses:{},tasks:{}};
+const state={settings:{start:defStart,weeks:13,days:[0,1,2,3,4],saved:false},courses:{},tasks:{},history:{}};
 let ready=false,store=null,day=today,draft=null,armed="",extraD={},taskD={title:"",date:""},setD=null;
 
 /* storage */
@@ -137,17 +138,17 @@ async function start(){
 }
 function connect(db,id){
   const base="users/"+id;
-  const refs={courses:db.collection(base+"/courses"),tasks:db.collection(base+"/tasks")};
+  const refs={courses:db.collection(base+"/courses"),tasks:db.collection(base+"/tasks"),history:db.collection(base+"/history")};
   const setRef=db.doc(base+"/meta/settings");
   store=(kind,i,data)=>{const r=kind==="settings"?setRef:refs[kind].doc(i);return data?r.set(data):r.delete()};
   const got={};
   const timer=setTimeout(()=>say("Your saved records cannot be reached yet."),10000);
   const mark=(k,snap)=>{if(!snap.metadata.fromCache)got[k]=1;
-    if(!ready&&got.s&&got.courses&&got.tasks){ready=true;clearTimeout(timer);say("")}
+    if(!ready&&got.s&&got.courses&&got.tasks&&got.history){ready=true;clearTimeout(timer);say("")}
     render()};
   const fail=()=>{clearTimeout(timer);say("Your records could not be loaded. Reload the page to try again.")};
   setRef.onSnapshot({includeMetadataChanges:true},s=>{if(s.exists&&!pending["settings/s"])state.settings=JSON.parse(JSON.stringify(s.data()));mark("s",s)},fail);
-  for(const kind of ["courses","tasks"]) refs[kind].onSnapshot({includeMetadataChanges:true},q=>{
+  for(const kind of ["courses","tasks","history"]) refs[kind].onSnapshot({includeMetadataChanges:true},q=>{
     const next={};q.docs.forEach(d=>next[d.id]=JSON.parse(JSON.stringify(d.data())));
     for(const k in pending){const [kd,i]=k.split("/");if(kd===kind&&pending[k]){if(state[kind][i])next[i]=state[kind][i];else delete next[i]}}
     state[kind]=next;mark(kind,q)},fail);
@@ -204,7 +205,7 @@ dashboard(){
   const all=courses().map(stats),p=all.reduce((n,s)=>n+s.p,0),h=all.reduce((n,s)=>n+s.held,0),un=all.reduce((n,s)=>n+s.un.length,0);
   const diff=Math.round((dt(today)-dt(state.settings.start))/864e5),w=Math.floor(diff/7)+1;
   const now=onDate(today),open=tasks(false);
-  return `${state.settings.saved?"":`<section>First set your semester start date and class days in <a style="color:var(--accent)" href="#routine">Routine</a>.</section>`}
+  return `${today>end()?'<section>Your semester is complete. <a style="color:var(--accent)" href="#report">Open the semester end report</a>.</section>':""}${state.settings.saved?"":`<section>First set your semester start date and class days in <a style="color:var(--accent)" href="#routine">Routine</a>.</section>`}
   <div class="stats"><div class="stat">Overall attendance<b>${h?Math.round(p/h*1000)/10+"%":"No data"}</b></div>
   <div class="stat">Semester week<b>${diff<0?"Not started":w>state.settings.weeks?"Completed":w+" of "+state.settings.weeks}</b></div>
   <div class="stat">Classes not marked<b>${un}</b></div><div class="stat">Pending tasks<b>${open.length}</b></div></div>
@@ -272,6 +273,76 @@ todo(){
   <section><h2>Pending</h2>${o.length?taskRows(o):empty("No pending tasks.")}</section>
   ${d.length?`<section><h2>Completed</h2>${taskRows(d)}</section>`:""}`;
 }};
+let newS={name:"",start:"",ok:false},busy=false;
+function buildReport(){
+  let p=0,h=0;
+  const rows=courses().map(c=>{const s=stats(c);p+=s.p;h+=s.held;
+    const t=(c.tests||[]).slice(0,4),done=t.filter(x=>x&&x.got!==""&&x.got!=null&&+x.of>0);
+    const g=done.reduce((n,x)=>n+ +x.got,0),o=done.reduce((n,x)=>n+ +x.of,0);
+    return{name:c.name,code:c.code||"",credit:c.credit,attended:s.p,absent:s.a,held:s.held,canceled:s.cancel,extra:s.extra,unmarked:s.un.length,pct:s.pct,
+      tests:[0,1,2,3].map(i=>t[i]&&t[i].got!==""&&t[i].got!=null?t[i].got+"/"+t[i].of:"-"),total:done.length?+g.toFixed(2)+"/"+ +o.toFixed(2):"-"}});
+  return{start:state.settings.start,end:end(),weeks:state.settings.weeks,made:today,overall:h?Math.round(p/h*1000)/10:null,rows,
+    done:tasks(true).length,pending:tasks(false).length};
+}
+const pc=v=>v===null?"No data":v+"%";
+const day2=d=>dt(d).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+const ATT=["Course","Code","Credit","Attended","Absent","Canceled","Extra","Not marked","Attendance"];
+const attRow=r=>[r.name,r.code,r.credit,r.attended,r.absent,r.canceled,r.extra,r.unmarked,pc(r.pct)];
+const CT=["Course","CT 1","CT 2","CT 3","CT 4","Total"];
+const ctRow=r=>[r.name,...r.tests,r.total];
+const table=(head,rows)=>`<div style="overflow-x:auto"><table><tr>${head.map(x=>`<th>${x}</th>`).join("")}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+async function downloadPDF(r,title){
+  say("Preparing your PDF.");
+  try{
+    if(!window.jspdf)await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
+    if(!window.jspdf.jsPDF.API.autoTable)await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js");
+    const doc=new window.jspdf.jsPDF({orientation:"landscape",unit:"mm",format:"a4"}),navy=[11,26,51];
+    doc.setTextColor(...navy);doc.setFontSize(18);doc.text("My Semester Journey Tracker",14,18);
+    doc.setFontSize(12);doc.text(title,14,26);
+    let student="";try{student=window.firebase?.auth?.().currentUser?.displayName||""}catch(e){}
+    doc.setFontSize(10);
+    doc.text((student?"Student: "+student+"    ":"")+"Semester: "+day2(r.start)+" to "+day2(r.end)+" ("+r.weeks+" weeks)    Report date: "+day2(r.made),14,33);
+    doc.text("Overall attendance: "+pc(r.overall)+"    Tasks completed: "+r.done+"    Tasks pending: "+r.pending,14,39);
+    const style={styles:{fontSize:9,cellPadding:2.5},headStyles:{fillColor:navy},margin:{left:14,right:14}};
+    doc.autoTable({...style,startY:45,head:[ATT],body:r.rows.map(attRow)});
+    let y=doc.lastAutoTable.finalY+10;if(y>170){doc.addPage();y=18}
+    doc.setFontSize(12);doc.text("Class test marks",14,y);
+    doc.autoTable({...style,startY:y+4,head:[CT],body:r.rows.map(ctRow)});
+    const n=doc.getNumberOfPages();
+    for(let i=1;i<=n;i++){doc.setPage(i);doc.setFontSize(8);doc.text("Developed and built by Md Abir Hossain Saikat",14,202);doc.text("Page "+i+" of "+n,283,202,{align:"right"})}
+    doc.save(title.replace(/[^\p{L}\p{N} _-]/gu,"").trim().replace(/ +/g,"-")+".pdf");say("");
+  }catch(e){say("The PDF could not be made. Check your connection and try again.")}
+}
+V.report=()=>{
+  const r=buildReport(),over=today>r.end;
+  const old=Object.entries(state.history).map(([id,h])=>({id,...h})).sort((a,b)=>b.report.start.localeCompare(a.report.start));
+  return `<section><h2>${over?"Semester end report":"Semester report so far"}</h2>
+  <p class="mute">${day2(r.start)} to ${day2(r.end)}. ${over?"Your semester is complete.":"The final report is ready after "+r.weeks+" weeks."}</p>
+  ${r.rows.length?`<p>Overall attendance: <strong>${pc(r.overall)}</strong>. Tasks completed: ${r.done}, pending: ${r.pending}.</p>
+  ${table(ATT,r.rows.map(attRow))}<h3 style="margin:18px 0 8px">Class test marks</h3>${table(CT,r.rows.map(ctRow))}
+  <div class="btns" style="margin-top:14px"><button class="primary" data-act="pdf">Download PDF</button></div>`:'<p class="mute">Add courses to see a report.</p>'}</section>
+  ${r.rows.length?`<section><h2>Start new semester</h2><p class="mute">This saves the report above to your history, then removes the current courses. Tasks are kept. Download the PDF first.</p>
+  <form class="form" data-form="newsem">
+  <label class="grow">Name of the finished semester<input id="ns" data-in="n.name" value="${esc(newS.name)}" required maxlength="60" placeholder="Level 2 Term 2"></label>
+  <label>First day of new semester<input type="date" id="nd" data-in="n.start" value="${newS.start}" required></label>
+  <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="nk" data-ch="nok"${newS.ok?" checked":""} required>Remove current courses</label>
+  <button class="primary"${busy?" disabled":""}>Start new semester</button></form></section>`:""}
+  <section><h2>Past semesters</h2>${old.length?old.map(h=>`<div class="row"><div class="grow"><strong>${esc(h.title)}</strong><div class="mute">${day2(h.report.start)} to ${day2(h.report.end)}. Attendance ${esc(pc(h.report.overall))}</div></div>
+  <button data-act="oldpdf" data-id="${h.id}">Download PDF</button></div>`).join(""):'<p class="mute">No past semesters yet.</p>'}</section>`;
+};
+async function startNew(){
+  const title=newS.name.trim();
+  if(busy||!title||!newS.start||!newS.ok)return say("Fill in all the fields.");
+  if(newS.start<=state.settings.start)return say("The new first day must be after the current one.");
+  busy=true;say("Saving your report.");
+  const id=uid(),rec={title,report:buildReport(),courses:JSON.parse(JSON.stringify(state.courses))};
+  state.history[id]=rec;
+  try{await store("history",id,rec)}
+  catch(e){delete state.history[id];busy=false;return say("The report could not be saved, so nothing was removed. Please try again.")}
+  for(const c of Object.keys(state.courses)){delete state.courses[c];write("courses",c,true)}
+  state.settings={...state.settings,start:newS.start,saved:true};write("settings","s");
+  newS={name:"",start:"",ok:false};draft=null;setD=null;busy=false;say("New semester started.");render();
+}
 function newDraft(){const d=state.settings.days;return{id:null,name:"",code:"",credit:3,slots:[0,1,2,3].map(i=>({id:uid()+i,day:d[i%d.length],start:"",end:"",room:""}))}}
 const view=()=>VIEWS[location.hash.slice(1)]?location.hash.slice(1):"dashboard";
 function render(){
@@ -305,16 +376,19 @@ document.addEventListener("click",e=>{
   if(d.act==="edit"){const c=state.courses[d.c],n=newDraft();
     draft={id:d.c,name:c.name,code:c.code,credit:c.credit,slots:n.slots.map((x,i)=>c.slots[i]?{...c.slots[i]}:x)};scrollTo(0,0)}
   if(d.act==="stop")draft=null;
+  if(d.act==="pdf")downloadPDF(buildReport(),today>end()?"Semester end report":"Semester progress report");
+  if(d.act==="oldpdf"){const h=state.history[d.id];downloadPDF(h.report,h.title+" report")}
   if(d.act==="ct4"){state.courses[d.c].ctn=+d.n;write("courses",d.c)}
   render();
 });
 document.addEventListener("input",e=>{
   const p=e.target.dataset.in;if(!p)return;const [w,a,b]=p.split("."),v=e.target.value;
   if(w==="x")extraD[a]=v;if(w==="t"){taskD[a]=v;if(a==="date")$("#dname").textContent=v?nice(v):""}
-  if(w==="g")setD[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
+  if(w==="g")setD[a]=v;if(w==="n")newS[a]=v;if(w==="c")draft[a]=v;if(w==="s")draft.slots[+a][b]=b==="day"?+v:v;
 });
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset;if(!d.ch)return;
+  if(d.ch==="nok")newS.ok=t.checked;
   if(d.ch==="day"&&t.value)day=t.value;
   if(d.ch==="credit")draft.credit=+t.value;
   if(d.ch==="cday")setD.days=t.checked?[...setD.days,+d.n].sort():setD.days.filter(x=>x!==+d.n);
@@ -339,6 +413,7 @@ document.addEventListener("submit",e=>{
     if(extraD.end<=extraD.start)return say("The class must end after it starts.");
     if(day<state.settings.start||day>end())return say("This date is outside the semester.");
     (state.courses[c].extras||(state.courses[c].extras=[])).push({id:"x"+uid(),date:day,start:extraD.start,end:extraD.end});write("courses",c);extraD={}}
+  if(f==="newsem")return startNew();
   if(f==="task"){const title=taskD.title.trim();if(!title)return say("Enter a task.");
     const id=uid();state.tasks[id]={title,date:taskD.date,done:false};write("tasks",id);taskD={title:"",date:""}}
   render();
